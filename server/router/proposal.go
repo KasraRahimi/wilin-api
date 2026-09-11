@@ -207,6 +207,12 @@ func (r *Router) UpdateProposal(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, errJSON)
 	}
 
+	err = validateProposalJSON(&proposalDTO)
+	if err != nil {
+		errJSON := NewErrorJson(err.Error())
+		return ctx.JSON(http.StatusBadRequest, errJSON)
+	}
+
 	userID, ok := ctx.Get("userID").(int)
 	if !ok {
 		return ctx.NoContent(http.StatusUnauthorized)
