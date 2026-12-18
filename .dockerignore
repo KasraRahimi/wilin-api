@@ -1,0 +1,6 @@
+.env
+.git
+trg/
+.vscode/
+.idea/
+docker/
