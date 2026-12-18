@@ -3,3 +3,4 @@ trg/*
 .vscode/
 .idea/
 .env
+docker/seed/*.sql
