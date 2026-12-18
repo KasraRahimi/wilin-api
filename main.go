@@ -21,9 +21,8 @@ func getDataSource() string {
 }
 
 func main() {
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatalf("Error loading .env file: %v\n", err)
+	if err := godotenv.Load(); err != nil {
+		log.Println("No .env file loaded, using environment variables")
 	}
 
 	db, err := sql.Open("mysql", getDataSource())
