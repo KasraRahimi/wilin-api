@@ -1,6 +1,7 @@
 name: wilin-api
 services:
   api:
+    image: ghcr.io/kasrarahimi/wilin-api:${TAG:-latest}
     build: .
     restart: unless-stopped
     ports:

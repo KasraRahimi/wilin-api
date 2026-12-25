@@ -12,4 +12,5 @@ WORKDIR /app
 COPY --from=build /out/main /app/main
 
 EXPOSE 8080
+USER nobody
 CMD ["/app/main"]
