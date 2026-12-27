@@ -10,29 +10,66 @@ import (
 	"database/sql"
 )
 
+const approve = `-- name: Approve :execresult
+UPDATE kalan
+SET
+    entry = ?,
+    pos = ?,
+    gloss = ?,
+    notes = ?,
+    is_approved = TRUE
+WHERE
+    id = ?
+    AND NOT is_approved
+`
+
+type ApproveParams struct {
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+	ID    int32
+}
+
+// TRUE is fixed here and never comes from the request, so nothing can turn a word
+// back into a proposal.
+func (q *Queries) Approve(ctx context.Context, arg ApproveParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, approve,
+		arg.Entry,
+		arg.Pos,
+		arg.Gloss,
+		arg.Notes,
+		arg.ID,
+	)
+}
+
 const createProposal = `-- name: CreateProposal :execresult
+
 INSERT INTO
-    proposals (
-        user_id,
+    kalan (
+        proposed_by,
         entry,
         pos,
         gloss,
-        notes
+        notes,
+        is_approved
     )
-VALUES (?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, FALSE)
 `
 
 type CreateProposalParams struct {
-	UserID sql.NullInt32
-	Entry  string
-	Pos    string
-	Gloss  string
-	Notes  string
+	ProposedBy sql.NullInt32
+	Entry      string
+	Pos        string
+	Gloss      string
+	Notes      string
 }
 
+// A proposal is a row of kalan that isn't approved yet. Every query here must check
+// NOT is_approved. Without it, users could edit or delete their words after approval.
 func (q *Queries) CreateProposal(ctx context.Context, arg CreateProposalParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, createProposal,
-		arg.UserID,
+		arg.ProposedBy,
 		arg.Entry,
 		arg.Pos,
 		arg.Gloss,
@@ -41,7 +78,7 @@ func (q *Queries) CreateProposal(ctx context.Context, arg CreateProposalParams) 
 }
 
 const delete = `-- name: Delete :execresult
-DELETE FROM proposals WHERE id = ?
+DELETE FROM kalan WHERE id = ? AND NOT is_approved
 `
 
 func (q *Queries) Delete(ctx context.Context, id int32) (sql.Result, error) {
@@ -49,19 +86,22 @@ func (q *Queries) Delete(ctx context.Context, id int32) (sql.Result, error) {
 }
 
 const readAllProposalsWithUsername = `-- name: ReadAllProposalsWithUsername :many
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
+WHERE
+    NOT k.is_approved
+ORDER BY k.id
 `
 
 type ReadAllProposalsWithUsernameRow struct {
-	ID       int32
-	UserID   sql.NullInt32
-	Username string
-	Entry    string
-	Pos      string
-	Gloss    string
-	Notes    string
+	ID         int32
+	ProposedBy sql.NullInt32
+	Username   string
+	Entry      string
+	Pos        string
+	Gloss      string
+	Notes      string
 }
 
 func (q *Queries) ReadAllProposalsWithUsername(ctx context.Context) ([]ReadAllProposalsWithUsernameRow, error) {
@@ -75,7 +115,7 @@ func (q *Queries) ReadAllProposalsWithUsername(ctx context.Context) ([]ReadAllPr
 		var i ReadAllProposalsWithUsernameRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.UserID,
+			&i.ProposedBy,
 			&i.Username,
 			&i.Entry,
 			&i.Pos,
@@ -96,22 +136,23 @@ func (q *Queries) ReadAllProposalsWithUsername(ctx context.Context) ([]ReadAllPr
 }
 
 const readProposalByIDWithUsername = `-- name: ReadProposalByIDWithUsername :one
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
 WHERE
-    p.id = ?
+    k.id = ?
+    AND NOT k.is_approved
 LIMIT 1
 `
 
 type ReadProposalByIDWithUsernameRow struct {
-	ID       int32
-	UserID   sql.NullInt32
-	Username string
-	Entry    string
-	Pos      string
-	Gloss    string
-	Notes    string
+	ID         int32
+	ProposedBy sql.NullInt32
+	Username   string
+	Entry      string
+	Pos        string
+	Gloss      string
+	Notes      string
 }
 
 func (q *Queries) ReadProposalByIDWithUsername(ctx context.Context, id int32) (ReadProposalByIDWithUsernameRow, error) {
@@ -119,7 +160,7 @@ func (q *Queries) ReadProposalByIDWithUsername(ctx context.Context, id int32) (R
 	var i ReadProposalByIDWithUsernameRow
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
+		&i.ProposedBy,
 		&i.Username,
 		&i.Entry,
 		&i.Pos,
@@ -130,21 +171,23 @@ func (q *Queries) ReadProposalByIDWithUsername(ctx context.Context, id int32) (R
 }
 
 const readProposalsByUserIDWithUsername = `-- name: ReadProposalsByUserIDWithUsername :many
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
 WHERE
     u.id = ?
+    AND NOT k.is_approved
+ORDER BY k.id
 `
 
 type ReadProposalsByUserIDWithUsernameRow struct {
-	ID       int32
-	UserID   sql.NullInt32
-	Username string
-	Entry    string
-	Pos      string
-	Gloss    string
-	Notes    string
+	ID         int32
+	ProposedBy sql.NullInt32
+	Username   string
+	Entry      string
+	Pos        string
+	Gloss      string
+	Notes      string
 }
 
 func (q *Queries) ReadProposalsByUserIDWithUsername(ctx context.Context, id int32) ([]ReadProposalsByUserIDWithUsernameRow, error) {
@@ -158,7 +201,7 @@ func (q *Queries) ReadProposalsByUserIDWithUsername(ctx context.Context, id int3
 		var i ReadProposalsByUserIDWithUsernameRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.UserID,
+			&i.ProposedBy,
 			&i.Username,
 			&i.Entry,
 			&i.Pos,
@@ -179,29 +222,27 @@ func (q *Queries) ReadProposalsByUserIDWithUsername(ctx context.Context, id int3
 }
 
 const update = `-- name: Update :execresult
-UPDATE proposals
+UPDATE kalan
 SET
-    user_id = ?,
     entry = ?,
     pos = ?,
     gloss = ?,
     notes = ?
 WHERE
     id = ?
+    AND NOT is_approved
 `
 
 type UpdateParams struct {
-	UserID sql.NullInt32
-	Entry  string
-	Pos    string
-	Gloss  string
-	Notes  string
-	ID     int32
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+	ID    int32
 }
 
 func (q *Queries) Update(ctx context.Context, arg UpdateParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, update,
-		arg.UserID,
 		arg.Entry,
 		arg.Pos,
 		arg.Gloss,

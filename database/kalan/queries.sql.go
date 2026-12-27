@@ -11,7 +11,8 @@ import (
 )
 
 const createKalan = `-- name: CreateKalan :execresult
-INSERT INTO kalan (entry, pos, gloss, notes) VALUES (?, ?, ?, ?)
+
+INSERT INTO kalan (entry, pos, gloss, notes, is_approved) VALUES (?, ?, ?, ?, TRUE)
 `
 
 type CreateKalanParams struct {
@@ -21,6 +22,8 @@ type CreateKalanParams struct {
 	Notes string
 }
 
+// Every query here must check is_approved. The rows that aren't approved are proposals,
+// which belong to sqlc/proposal/queries.sql and must never be public.
 func (q *Queries) CreateKalan(ctx context.Context, arg CreateKalanParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, createKalan,
 		arg.Entry,
@@ -31,7 +34,7 @@ func (q *Queries) CreateKalan(ctx context.Context, arg CreateKalanParams) (sql.R
 }
 
 const deleteKalan = `-- name: DeleteKalan :execresult
-DELETE FROM kalan WHERE id = ?
+DELETE FROM kalan WHERE id = ? AND is_approved
 `
 
 func (q *Queries) DeleteKalan(ctx context.Context, id int32) (sql.Result, error) {
@@ -39,18 +42,26 @@ func (q *Queries) DeleteKalan(ctx context.Context, id int32) (sql.Result, error)
 }
 
 const readKalan = `-- name: ReadKalan :many
-SELECT id, entry, pos, gloss, notes FROM kalan ORDER BY id
+SELECT id, entry, pos, gloss, notes FROM kalan WHERE is_approved ORDER BY id
 `
 
-func (q *Queries) ReadKalan(ctx context.Context) ([]Kalan, error) {
+type ReadKalanRow struct {
+	ID    int32
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+}
+
+func (q *Queries) ReadKalan(ctx context.Context) ([]ReadKalanRow, error) {
 	rows, err := q.db.QueryContext(ctx, readKalan)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Kalan
+	var items []ReadKalanRow
 	for rows.Next() {
-		var i Kalan
+		var i ReadKalanRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Entry,
@@ -72,12 +83,20 @@ func (q *Queries) ReadKalan(ctx context.Context) ([]Kalan, error) {
 }
 
 const readKalanByEntry = `-- name: ReadKalanByEntry :one
-SELECT id, entry, pos, gloss, notes FROM kalan WHERE entry = ? LIMIT 1
+SELECT id, entry, pos, gloss, notes FROM kalan WHERE entry = ? AND is_approved LIMIT 1
 `
 
-func (q *Queries) ReadKalanByEntry(ctx context.Context, entry string) (Kalan, error) {
+type ReadKalanByEntryRow struct {
+	ID    int32
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+}
+
+func (q *Queries) ReadKalanByEntry(ctx context.Context, entry string) (ReadKalanByEntryRow, error) {
 	row := q.db.QueryRowContext(ctx, readKalanByEntry, entry)
-	var i Kalan
+	var i ReadKalanByEntryRow
 	err := row.Scan(
 		&i.ID,
 		&i.Entry,
@@ -89,12 +108,20 @@ func (q *Queries) ReadKalanByEntry(ctx context.Context, entry string) (Kalan, er
 }
 
 const readKalanById = `-- name: ReadKalanById :one
-SELECT id, entry, pos, gloss, notes FROM kalan WHERE id = ? LIMIT 1
+SELECT id, entry, pos, gloss, notes FROM kalan WHERE id = ? AND is_approved LIMIT 1
 `
 
-func (q *Queries) ReadKalanById(ctx context.Context, id int32) (Kalan, error) {
+type ReadKalanByIdRow struct {
+	ID    int32
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+}
+
+func (q *Queries) ReadKalanById(ctx context.Context, id int32) (ReadKalanByIdRow, error) {
 	row := q.db.QueryRowContext(ctx, readKalanById, id)
-	var i Kalan
+	var i ReadKalanByIdRow
 	err := row.Scan(
 		&i.ID,
 		&i.Entry,
@@ -108,21 +135,25 @@ func (q *Queries) ReadKalanById(ctx context.Context, id int32) (Kalan, error) {
 const readKalanBySearch = `-- name: ReadKalanBySearch :many
 SELECT id, entry, pos, gloss, notes
 FROM kalan
-WHERE (
-        ? = True
-        AND entry LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND pos LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND gloss LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND notes LIKE CONCAT('%', ?, '%')
+WHERE is_approved
+    -- These brackets matter: without them, a proposal matching any OR would show up
+    AND (
+        (
+            ? = True
+            AND entry LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND pos LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND gloss LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND notes LIKE CONCAT('%', ?, '%')
+        )
     )
 ORDER BY
     CASE ?
@@ -149,7 +180,15 @@ type ReadKalanBySearchParams struct {
 	Offset  int32
 }
 
-func (q *Queries) ReadKalanBySearch(ctx context.Context, arg ReadKalanBySearchParams) ([]Kalan, error) {
+type ReadKalanBySearchRow struct {
+	ID    int32
+	Entry string
+	Pos   string
+	Gloss string
+	Notes string
+}
+
+func (q *Queries) ReadKalanBySearch(ctx context.Context, arg ReadKalanBySearchParams) ([]ReadKalanBySearchRow, error) {
 	rows, err := q.db.QueryContext(ctx, readKalanBySearch,
 		arg.Isentry,
 		arg.Search,
@@ -167,9 +206,9 @@ func (q *Queries) ReadKalanBySearch(ctx context.Context, arg ReadKalanBySearchPa
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Kalan
+	var items []ReadKalanBySearchRow
 	for rows.Next() {
-		var i Kalan
+		var i ReadKalanBySearchRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Entry,
@@ -191,7 +230,7 @@ func (q *Queries) ReadKalanBySearch(ctx context.Context, arg ReadKalanBySearchPa
 }
 
 const readKalanCount = `-- name: ReadKalanCount :one
-SELECT COUNT(*) FROM kalan
+SELECT COUNT(*) FROM kalan WHERE is_approved
 `
 
 func (q *Queries) ReadKalanCount(ctx context.Context) (int64, error) {
@@ -204,21 +243,24 @@ func (q *Queries) ReadKalanCount(ctx context.Context) (int64, error) {
 const readKalanSearchCount = `-- name: ReadKalanSearchCount :one
 SELECT COUNT(*)
 FROM kalan
-WHERE (
-        ? = True
-        AND entry LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND pos LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND gloss LIKE CONCAT('%', ?, '%')
-    )
-    OR (
-        ? = True
-        AND notes LIKE CONCAT('%', ?, '%')
+WHERE is_approved
+    AND (
+        (
+            ? = True
+            AND entry LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND pos LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND gloss LIKE CONCAT('%', ?, '%')
+        )
+        OR (
+            ? = True
+            AND notes LIKE CONCAT('%', ?, '%')
+        )
     )
 `
 
@@ -255,6 +297,7 @@ SET
     notes = ?
 WHERE
     id = ?
+    AND is_approved
 `
 
 type UpdateKalanParams struct {

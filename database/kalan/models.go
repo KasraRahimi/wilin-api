@@ -3,11 +3,3 @@
 //   sqlc v1.30.0
 
 package kalan
-
-type Kalan struct {
-	ID    int32
-	Entry string
-	Pos   string
-	Gloss string
-	Notes string
-}
