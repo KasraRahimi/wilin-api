@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 
+	"wilin.info/api/migrations"
 	"wilin.info/api/server"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -28,6 +29,10 @@ func main() {
 	db, err := sql.Open("mysql", getDataSource())
 	if err != nil {
 		log.Fatalf("Error opening database connection: %v\n", err)
+	}
+
+	if err := migrations.Run(db); err != nil {
+		log.Fatalf("Error migrating the database: %v\n", err)
 	}
 
 	server := server.New(db)

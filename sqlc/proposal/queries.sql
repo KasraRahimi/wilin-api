@@ -1,44 +1,68 @@
+-- A proposal is a row of kalan that isn't approved yet. Every query here must check
+-- NOT is_approved. Without it, users could edit or delete their words after approval.
+
 -- name: CreateProposal :execresult
 INSERT INTO
-    proposals (
-        user_id,
+    kalan (
+        proposed_by,
         entry,
         pos,
         gloss,
-        notes
+        notes,
+        is_approved
     )
-VALUES (?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, FALSE);
 
 -- name: ReadAllProposalsWithUsername :many
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id;
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
+WHERE
+    NOT k.is_approved
+ORDER BY k.id;
 
 -- name: ReadProposalsByUserIDWithUsername :many
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
 WHERE
-    u.id = ?;
+    u.id = ?
+    AND NOT k.is_approved
+ORDER BY k.id;
 
 -- name: ReadProposalByIDWithUsername :one
-SELECT p.id, p.user_id, u.username, p.entry, p.pos, p.gloss, p.notes
-FROM proposals p
-    JOIN users u ON u.id = p.user_id
+SELECT k.id, k.proposed_by, u.username, k.entry, k.pos, k.gloss, k.notes
+FROM kalan k
+    JOIN users u ON u.id = k.proposed_by
 WHERE
-    p.id = ?
+    k.id = ?
+    AND NOT k.is_approved
 LIMIT 1;
 
 -- name: Update :execresult
-UPDATE proposals
+UPDATE kalan
 SET
-    user_id = ?,
     entry = ?,
     pos = ?,
     gloss = ?,
     notes = ?
 WHERE
-    id = ?;
+    id = ?
+    AND NOT is_approved;
+
+-- name: Approve :execresult
+-- TRUE is fixed here and never comes from the request, so nothing can turn a word
+-- back into a proposal.
+UPDATE kalan
+SET
+    entry = ?,
+    pos = ?,
+    gloss = ?,
+    notes = ?,
+    is_approved = TRUE
+WHERE
+    id = ?
+    AND NOT is_approved;
 
 -- name: Delete :execresult
-DELETE FROM proposals WHERE id = ?;
+DELETE FROM kalan WHERE id = ? AND NOT is_approved;

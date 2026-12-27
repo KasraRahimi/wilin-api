@@ -3,34 +3,36 @@ sql:
   - engine: "mysql"
     name: "kalan"
     queries: "sqlc/kalan/queries.sql"
-    schema: "sqlc/kalan/schema.sql"
+    schema: "migrations"
     gen:
       go:
         package: "kalan"
         out: "database/kalan"
+        omit_unused_structs: true
   - engine: "mysql"
     name: "user"
     queries: "sqlc/users/queries.sql"
-    schema: "sqlc/users/schema.sql"
+    schema: "migrations"
     gen:
       go:
         package: "users"
         out: "database/users"
+        omit_unused_structs: true
   - engine: "mysql"
     name: "proposal"
     queries: "sqlc/proposal/queries.sql"
-    schema: 
-      - "sqlc/proposal/schema.sql"
-      - "sqlc/users/schema.sql"
+    schema: "migrations"
     gen:
       go:
         package: "proposal"
         out: "database/proposal"
+        omit_unused_structs: true
   - engine: "mysql"
     name: "recovery"
     queries: "sqlc/recovery/queries.sql"
-    schema: "sqlc/recovery/schema.sql"
+    schema: "migrations"
     gen:
       go:
         package: "recovery"
         out: "database/recovery"
+        omit_unused_structs: true
