@@ -18,6 +18,9 @@ type KalanDTO struct {
 	Pos   string `json:"pos" form:"pos"`
 	Gloss string `json:"gloss" form:"gloss"`
 	Notes string `json:"notes" form:"notes"`
+	// A pointer to tell "not sent" (nil, left as they are) from "sent empty" (removed).
+	// Lists of words leave it out.
+	Sources *[]SourceDTO `json:"sources,omitempty"`
 }
 
 func NewKalanDTO(id int, entry string, pos string, gloss string, notes string) KalanDTO {
@@ -140,7 +143,14 @@ func (r *Router) GetKalanByID(ctx echo.Context) error {
 		return ctx.JSON(statusCode, errJSON)
 	}
 
+	sources, err := r.readSources(r.derivationQueries, []int32{kalan.ID})
+	if err != nil {
+		return ctx.JSON(http.StatusInternalServerError, NewErrorJson("could not fetch word"))
+	}
+
 	kalanDTO := NewKalanDTO(int(kalan.ID), kalan.Entry, kalan.Pos, kalan.Gloss, kalan.Notes)
+	kalanSources := sourcesOf(sources, kalan.ID)
+	kalanDTO.Sources = &kalanSources
 	return ctx.JSON(http.StatusOK, kalanDTO)
 }
 
@@ -223,18 +233,22 @@ func (r *Router) AddKalan(ctx echo.Context) error {
 		Notes: kalanDTO.Notes,
 	}
 
-	result, err := r.kalanQueries.CreateKalan(r.ctx, createParams)
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		result, err := r.kalanQueries.WithTx(tx).CreateKalan(r.ctx, createParams)
+		if err != nil {
+			return err
+		}
+		kalanID, err := result.LastInsertId()
+		if err != nil {
+			return err
+		}
+		kalanDTO.ID = int(kalanID)
+		return r.replaceSources(tx, int32(kalanID), kalanDTO.Sources, onlyApproved)
+	})
 	if err != nil {
-		errJSON := NewErrorJson("could not add kalan to database")
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
+		return saveFailed(ctx, err, "could not add kalan to database")
 	}
 
-	kalanID, err := result.LastInsertId()
-	if err != nil {
-		ctx.Logger().Errorf("error fetching result id: %v\n", err.Error())
-	}
-
-	kalanDTO.ID = int(kalanID)
 	return ctx.JSON(http.StatusCreated, kalanDTO)
 }
 
@@ -260,22 +274,20 @@ func (r *Router) UpdateKalan(ctx echo.Context) error {
 		ID:    int32(kalanDTO.ID),
 	}
 
-	result, err := r.kalanQueries.UpdateKalan(r.ctx, updateParams)
-	if err != nil {
-		errJSON := NewErrorJson("could not update kalan")
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		errJSON := NewErrorJson("could not update kalan")
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
-
-	if rowsAffected < 1 {
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		result, err := r.kalanQueries.WithTx(tx).UpdateKalan(r.ctx, updateParams)
+		if err := expectRow(result, err); err != nil {
+			return err
+		}
+		return r.replaceSources(tx, updateParams.ID, kalanDTO.Sources, onlyApproved)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
 		errMsg := fmt.Sprintf("no kalan with id=%v", kalanDTO.ID)
 		errJSON := NewErrorJson(errMsg)
 		return ctx.JSON(http.StatusNotFound, errJSON)
+	}
+	if err != nil {
+		return saveFailed(ctx, err, "could not update kalan")
 	}
 
 	return ctx.JSON(http.StatusOK, kalanDTO)

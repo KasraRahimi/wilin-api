@@ -23,6 +23,8 @@ type ProposalDTO struct {
 	Pos        string `json:"pos" form:"pos"`
 	Gloss      string `json:"gloss" form:"gloss"`
 	Notes      string `json:"notes" form:"notes"`
+	// See KalanDTO
+	Sources *[]SourceDTO `json:"sources,omitempty"`
 }
 
 // ApproveProposalDTO is the body of PATCH /proposal/:id.
@@ -34,6 +36,8 @@ type ApproveProposalDTO struct {
 	Pos        *string `json:"pos" form:"pos"`
 	Gloss      *string `json:"gloss" form:"gloss"`
 	Notes      *string `json:"notes" form:"notes"`
+
+	Sources *[]SourceDTO `json:"sources"`
 }
 
 func valueOr(sent *string, current string) string {
@@ -124,18 +128,22 @@ func (r *Router) PostProposal(ctx echo.Context) error {
 		Gloss:      proposalDTO.Gloss,
 		Notes:      proposalDTO.Notes,
 	}
-	result, err := r.proposalQueries.CreateProposal(r.ctx, createParams)
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		result, err := r.proposalQueries.WithTx(tx).CreateProposal(r.ctx, createParams)
+		if err != nil {
+			return err
+		}
+		proposalID, err := result.LastInsertId()
+		if err != nil {
+			return err
+		}
+		proposalDTO.Id = int(proposalID)
+		return r.replaceSources(tx, int32(proposalID), proposalDTO.Sources, approvedOrBy(int32(userID)))
+	})
 	if err != nil {
-		errJSON := NewErrorJson(ServerError)
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
+		return saveFailed(ctx, err, ServerError)
 	}
 
-	proposalID, err := result.LastInsertId()
-	if err != nil {
-		ctx.Logger().Errorf("error fetching result id: %v\n", err.Error())
-	}
-
-	proposalDTO.Id = int(proposalID)
 	proposalDTO.ProposedBy = userID
 
 	return ctx.JSON(http.StatusCreated, proposalDTO)
@@ -170,6 +178,42 @@ func (r *Router) GetMyProposals(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, proposalArrDTO)
 }
 
+// readViewableProposal returns the proposal if this user may see it. If not, it has already
+// answered the request, and returns nil with what the handler must return.
+func (r *Router) readViewableProposal(ctx echo.Context, id int) (*proposal.ReadProposalByIDWithUsernameRow, error) {
+	userID, ok := ctx.Get("userID").(int)
+	if !ok {
+		return nil, ctx.NoContent(http.StatusUnauthorized)
+	}
+
+	user, err := r.userQueries.ReadUserByID(r.ctx, int32(userID))
+	if err != nil {
+		ctx.Logger().Errorf("could not fetch user: %v", err.Error())
+		errJSON := NewErrorJson(ServerError)
+		return nil, ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
+
+	proposal, err := r.proposalQueries.ReadProposalByIDWithUsername(r.ctx, int32(id))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, proposalNotFound(ctx, id)
+		}
+		ctx.Logger().Errorf("could not fetch proposal: %v", err.Error())
+		errJSON := NewErrorJson(ServerError)
+		return nil, ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
+
+	userRole := services.NewRole(user.Role)
+	isUserOwner := userRole.Can(services.PERMISSION_VIEW_SELF_PROPOSAL) && user.ID == proposal.ProposedBy.Int32
+	isUserAdmin := userRole.Can(services.PERMISSION_VIEW_ALL_PROPOSAL)
+
+	if !isUserOwner && !isUserAdmin {
+		return nil, ctx.NoContent(http.StatusForbidden)
+	}
+
+	return &proposal, nil
+}
+
 func (r *Router) GetProposalByID(ctx echo.Context) error {
 	params := ProposalIDDTO{}
 	err := ctx.Bind(&params)
@@ -178,35 +222,17 @@ func (r *Router) GetProposalByID(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, errJSON)
 	}
 
-	userID, ok := ctx.Get("userID").(int)
-	if !ok {
-		return ctx.NoContent(http.StatusUnauthorized)
+	proposal, answer := r.readViewableProposal(ctx, params.ID)
+	if proposal == nil {
+		return answer
 	}
 
-	user, err := r.userQueries.ReadUserByID(r.ctx, int32(userID))
+	sources, err := r.readSources(r.derivationQueries, []int32{proposal.ID})
 	if err != nil {
-		ctx.Logger().Errorf("could not fetch user: %v", err.Error())
-		errJSON := NewErrorJson(ServerError)
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
+		ctx.Logger().Errorf("could not fetch sources: %v", err.Error())
+		return ctx.JSON(http.StatusInternalServerError, NewErrorJson(ServerError))
 	}
-
-	proposal, err := r.proposalQueries.ReadProposalByIDWithUsername(r.ctx, int32(params.ID))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return proposalNotFound(ctx, params.ID)
-		}
-		ctx.Logger().Errorf("could not fetch proposal: %v", err.Error())
-		errJSON := NewErrorJson(ServerError)
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
-
-	userRole := services.NewRole(user.Role)
-	isUserOwner := userRole.Can(services.PERMISSION_VIEW_SELF_PROPOSAL) && user.ID == proposal.ProposedBy.Int32
-	isUserAdmin := userRole.Can(services.PERMISSION_VIEW_ALL_PROPOSAL)
-
-	if !isUserOwner && !isUserAdmin {
-		return ctx.NoContent(http.StatusForbidden)
-	}
+	proposalSources := sourcesOf(sources, proposal.ID)
 
 	proposalDTO := ProposalDTO{
 		Id:         int(proposal.ID),
@@ -216,6 +242,7 @@ func (r *Router) GetProposalByID(ctx echo.Context) error {
 		Pos:        proposal.Pos,
 		Gloss:      proposal.Gloss,
 		Notes:      proposal.Notes,
+		Sources:    &proposalSources,
 	}
 
 	return ctx.JSON(http.StatusOK, proposalDTO)
@@ -273,16 +300,21 @@ func (r *Router) UpdateProposal(ctx echo.Context) error {
 		ID:    int32(proposalDTO.Id),
 	}
 
-	result, err := r.proposalQueries.Update(r.ctx, updateParams)
-	if err != nil {
-		ctx.Logger().Errorf("could not update proposal: %v", err.Error())
-		errJSON := NewErrorJson(ServerError)
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
-
+	// The sources can be other proposals by whoever made this one, even if an admin edits it
+	rule := approvedOrBy(prop.ProposedBy.Int32)
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		result, err := r.proposalQueries.WithTx(tx).Update(r.ctx, updateParams)
+		if err := expectRow(result, err); err != nil {
+			return err
+		}
+		return r.replaceSources(tx, updateParams.ID, proposalDTO.Sources, rule)
+	})
 	// It may have been approved or deleted since it was read above
-	if rowsAffected, err := result.RowsAffected(); err == nil && rowsAffected < 1 {
+	if errors.Is(err, sql.ErrNoRows) {
 		return proposalNotFound(ctx, proposalDTO.Id)
+	}
+	if err != nil {
+		return saveFailed(ctx, err, ServerError)
 	}
 
 	proposalDTO.ProposedBy = int(prop.ProposedBy.Int32)
@@ -327,22 +359,38 @@ func (r *Router) ApproveProposal(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, errJSON)
 	}
 
-	result, err := r.proposalQueries.Approve(r.ctx, proposal.ApproveParams{
-		Entry: word.Entry,
-		Pos:   word.Pos,
-		Gloss: word.Gloss,
-		Notes: word.Notes,
-		ID:    int32(word.ID),
-	})
-	if err != nil {
-		ctx.Logger().Errorf("could not approve proposal: %v", err.Error())
-		errJSON := NewErrorJson(ServerError)
-		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
+	word.Sources = dto.Sources
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		result, err := r.proposalQueries.WithTx(tx).Approve(r.ctx, proposal.ApproveParams{
+			Entry: word.Entry,
+			Pos:   word.Pos,
+			Gloss: word.Gloss,
+			Notes: word.Notes,
+			ID:    int32(word.ID),
+		})
+		if err := expectRow(result, err); err != nil {
+			return err
+		}
+		if err := r.replaceSources(tx, int32(word.ID), word.Sources, onlyApproved); err != nil {
+			return err
+		}
 
+		// If the sources weren't sent, the ones it already has may still be pending
+		pending, err := r.derivationQueries.WithTx(tx).CountPendingSources(r.ctx, int32(word.ID))
+		if err != nil {
+			return err
+		}
+		if pending > 0 {
+			return ErrSourceNotApproved
+		}
+		return nil
+	})
 	// It may have been approved or deleted since it was read above
-	if rowsAffected, err := result.RowsAffected(); err == nil && rowsAffected < 1 {
+	if errors.Is(err, sql.ErrNoRows) {
 		return proposalNotFound(ctx, dto.ID)
+	}
+	if err != nil {
+		return saveFailed(ctx, err, ServerError)
 	}
 
 	return ctx.JSON(http.StatusOK, word)
