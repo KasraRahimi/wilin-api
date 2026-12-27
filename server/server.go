@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 
+	"wilin.info/api/database/derivation"
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
 	"wilin.info/api/database/recovery"
@@ -47,12 +48,15 @@ func New(db *sql.DB) *echo.Echo {
 	usersQueries := users.New(db)
 	proposalQueries := proposal.New(db)
 	recoveryQueries := recovery.New(db)
+	derivationQueries := derivation.New(db)
 	router := router.New(
 		context.Background(),
+		db,
 		kalanQueries,
 		usersQueries,
 		proposalQueries,
 		recoveryQueries,
+		derivationQueries,
 	)
 
 	// add preroute middleware
@@ -98,6 +102,11 @@ func New(db *sql.DB) *echo.Echo {
 		router.GetKalanByID,
 		router.VerifyPermissionsAll(services.PERMISSION_VIEW_WORD),
 	)
+	server.GET(
+		"/kalan/:id/related",
+		router.GetRelatedKalan,
+		router.VerifyPermissionsAll(services.PERMISSION_VIEW_WORD),
+	)
 
 	server.POST(
 		"/kalan",
@@ -123,6 +132,11 @@ func New(db *sql.DB) *echo.Echo {
 	server.GET(
 		"/proposal/:id",
 		router.GetProposalByID,
+		router.VerifyPermissionsAny(services.PERMISSION_VIEW_SELF_PROPOSAL, services.PERMISSION_VIEW_ALL_PROPOSAL),
+	)
+	server.GET(
+		"/proposal/:id/related",
+		router.GetRelatedProposal,
 		router.VerifyPermissionsAny(services.PERMISSION_VIEW_SELF_PROPOSAL, services.PERMISSION_VIEW_ALL_PROPOSAL),
 	)
 	server.POST(

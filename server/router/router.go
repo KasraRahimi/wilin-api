@@ -2,9 +2,11 @@ package router
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
+	"wilin.info/api/database/derivation"
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
 	"wilin.info/api/database/recovery"
@@ -47,25 +49,31 @@ func splitQuery(query string) []string {
 }
 
 type Router struct {
-	ctx             context.Context
-	kalanQueries    *kalan.Queries
-	userQueries     *users.Queries
-	proposalQueries *proposal.Queries
-	recoveryQueries *recovery.Queries
+	ctx               context.Context
+	db                *sql.DB // only to start transactions
+	kalanQueries      *kalan.Queries
+	userQueries       *users.Queries
+	proposalQueries   *proposal.Queries
+	recoveryQueries   *recovery.Queries
+	derivationQueries *derivation.Queries
 }
 
 func New(
 	ctx context.Context,
+	db *sql.DB,
 	kalanQueries *kalan.Queries,
 	userQueries *users.Queries,
 	proposalQueries *proposal.Queries,
 	recoveryQueries *recovery.Queries,
+	derivationQueries *derivation.Queries,
 ) *Router {
 	return &Router{
-		ctx:             ctx,
-		kalanQueries:    kalanQueries,
-		userQueries:     userQueries,
-		proposalQueries: proposalQueries,
-		recoveryQueries: recoveryQueries,
+		ctx:               ctx,
+		db:                db,
+		kalanQueries:      kalanQueries,
+		userQueries:       userQueries,
+		proposalQueries:   proposalQueries,
+		recoveryQueries:   recoveryQueries,
+		derivationQueries: derivationQueries,
 	}
 }

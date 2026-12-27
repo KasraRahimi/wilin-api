@@ -197,7 +197,7 @@ func TestMigrationsMoveProposalsOnce(t *testing.T) {
 			"SELECT COUNT(*) FROM kalan WHERE is_approved":     2,
 			"SELECT COUNT(*) FROM kalan WHERE NOT is_approved": 2,
 			"SELECT COUNT(*) FROM proposals":                   2,
-			"SELECT COUNT(*) FROM goose_db_version":            4, // goose's own 0, then 1 to 3
+			"SELECT COUNT(*) FROM goose_db_version":            5, // goose's own 0, then 1 to 4
 			`SELECT COUNT(*) FROM kalan k JOIN proposals p
 				ON p.entry = k.entry AND p.pos = k.pos AND p.gloss = k.gloss
 				AND p.notes = k.notes AND p.user_id = k.proposed_by`: 2,
@@ -252,9 +252,15 @@ func TestPendingWordsAreNeverPublic(t *testing.T) {
 
 func TestWordFieldsStayTheSame(t *testing.T) {
 	a := newAPI(t)
-	want := `{"id":1,"entry":"tami","pos":"N","gloss":"thing","notes":""}`
+	fields := `"id":1,"entry":"tami","pos":"N","gloss":"thing","notes":""`
+	want := "{" + fields + `,"sources":[]}`
 	if got := strings.TrimSpace(a.expect(admin, http.MethodGet, "/kalan/1", "", http.StatusOK)); got != want {
 		t.Errorf("got: %s, want: %s", got, want)
+	}
+	for _, path := range []string{"/kalan", "/kalan/paginated"} {
+		if got := a.expect(guest, http.MethodGet, path, "", http.StatusOK); !strings.Contains(got, "{"+fields+"}") {
+			t.Errorf("%s: got: %s, want it to contain: {%s}", path, got, fields)
+		}
 	}
 }
 
@@ -340,7 +346,7 @@ func TestApprove(t *testing.T) {
 	a.expect(admin, http.MethodPatch, proposalPath, body, http.StatusOK)
 
 	// Same id, the new gloss, and the fields that weren't sent are unchanged
-	want := fmt.Sprintf(`{"id":%d,"entry":"talwomi","pos":"N","gloss":"tool","notes":"n"}`, id)
+	want := fmt.Sprintf(`{"id":%d,"entry":"talwomi","pos":"N","gloss":"tool","notes":"n","sources":[]}`, id)
 	if got := strings.TrimSpace(a.expect(guest, http.MethodGet, wordPath, "", http.StatusOK)); got != want {
 		t.Errorf("got: %s, want: %s", got, want)
 	}
