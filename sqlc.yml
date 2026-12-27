@@ -36,3 +36,12 @@ sql:
         package: "recovery"
         out: "database/recovery"
         omit_unused_structs: true
+  - engine: "mysql"
+    name: "derivation"
+    queries: "sqlc/derivation/queries.sql"
+    schema: "migrations"
+    gen:
+      go:
+        package: "derivation"
+        out: "database/derivation"
+        omit_unused_structs: true
