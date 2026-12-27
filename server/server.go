@@ -71,6 +71,7 @@ func New(db *sql.DB) *echo.Echo {
 			http.MethodGet,
 			http.MethodPost,
 			http.MethodPut,
+			http.MethodPatch,
 			http.MethodDelete,
 			http.MethodOptions,
 		},
@@ -133,6 +134,11 @@ func New(db *sql.DB) *echo.Echo {
 		"/proposal",
 		router.UpdateProposal,
 		router.VerifyPermissionsAny(services.PERMISSION_MODIFY_SELF_PROPOSAL, services.PERMISSION_MODIFY_ALL_PROPOSAL),
+	)
+	server.PATCH(
+		"/proposal/:id",
+		router.ApproveProposal,
+		router.VerifyPermissionsAll(services.PERMISSION_ADD_WORD),
 	)
 	server.DELETE(
 		"/proposal/:id",
