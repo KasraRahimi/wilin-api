@@ -26,6 +26,18 @@ jobs:
   Test:
     needs: Build
     runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - name: Checkout Commit
         uses: actions/checkout@v4
@@ -36,6 +48,8 @@ jobs:
           go-version-file: go.mod
 
       - name: Test Code
+        env:
+          TEST_DB_DSN: root:test@(127.0.0.1:3306)/
         run: |
           go mod tidy
           make test
