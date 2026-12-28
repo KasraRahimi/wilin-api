@@ -33,31 +33,52 @@ func (q *Queries) DeleteByID(ctx context.Context, id string) (sql.Result, error)
 	return q.db.ExecContext(ctx, deleteByID, id)
 }
 
-const readByID = `-- name: ReadByID :one
-SELECT id, user_id, expired_at FROM recoveries WHERE id = ? LIMIT 1
+const deleteByUserID = `-- name: DeleteByUserID :execresult
+DELETE FROM recoveries WHERE user_id = ?
 `
 
-func (q *Queries) ReadByID(ctx context.Context, id string) (Recovery, error) {
-	row := q.db.QueryRowContext(ctx, readByID, id)
-	var i Recovery
-	err := row.Scan(&i.ID, &i.UserID, &i.ExpiredAt)
-	return i, err
+func (q *Queries) DeleteByUserID(ctx context.Context, userID int32) (sql.Result, error) {
+	return q.db.ExecContext(ctx, deleteByUserID, userID)
 }
 
-const readByUserID = `-- name: ReadByUserID :many
-SELECT id, user_id, expired_at FROM recoveries where user_id = ?
+const deleteExpired = `-- name: DeleteExpired :execresult
+DELETE FROM recoveries WHERE expired_at <= ?
 `
 
-func (q *Queries) ReadByUserID(ctx context.Context, userID int32) ([]Recovery, error) {
-	rows, err := q.db.QueryContext(ctx, readByUserID, userID)
+func (q *Queries) DeleteExpired(ctx context.Context, now time.Time) (sql.Result, error) {
+	return q.db.ExecContext(ctx, deleteExpired, now)
+}
+
+const readActive = `-- name: ReadActive :many
+SELECT recoveries.id, recoveries.expired_at, users.username, users.email
+FROM recoveries
+JOIN users ON users.id = recoveries.user_id
+WHERE recoveries.expired_at > ?
+ORDER BY recoveries.expired_at
+`
+
+type ReadActiveRow struct {
+	ID        string
+	ExpiredAt time.Time
+	Username  string
+	Email     string
+}
+
+func (q *Queries) ReadActive(ctx context.Context, now time.Time) ([]ReadActiveRow, error) {
+	rows, err := q.db.QueryContext(ctx, readActive, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Recovery
+	var items []ReadActiveRow
 	for rows.Next() {
-		var i Recovery
-		if err := rows.Scan(&i.ID, &i.UserID, &i.ExpiredAt); err != nil {
+		var i ReadActiveRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExpiredAt,
+			&i.Username,
+			&i.Email,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -69,4 +90,15 @@ func (q *Queries) ReadByUserID(ctx context.Context, userID int32) ([]Recovery, e
 		return nil, err
 	}
 	return items, nil
+}
+
+const readByID = `-- name: ReadByID :one
+SELECT id, user_id, expired_at FROM recoveries WHERE id = ? LIMIT 1
+`
+
+func (q *Queries) ReadByID(ctx context.Context, id string) (Recovery, error) {
+	row := q.db.QueryRowContext(ctx, readByID, id)
+	var i Recovery
+	err := row.Scan(&i.ID, &i.UserID, &i.ExpiredAt)
+	return i, err
 }
