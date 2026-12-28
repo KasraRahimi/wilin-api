@@ -22,6 +22,17 @@ type ChangePasswordDTO struct {
 	ID       string `param:"id"`
 }
 
+type RecoveryDTO struct {
+	ID        string    `json:"id"`
+	Username  string    `json:"username"`
+	Email     string    `json:"email"`
+	ExpiredAt time.Time `json:"expiredAt"`
+}
+
+type RecoveryArrayDTO struct {
+	Recoveries []RecoveryDTO `json:"recoveries"`
+}
+
 func validatePassword(p string) error {
 	if len(p) < MIN_PASSWORD_LENGTH {
 		return errors.New(PasswordTooShort)
@@ -41,20 +52,14 @@ func isExpired(t *time.Time) bool {
 }
 
 func (r *Router) createNewRecovery(ctx echo.Context, id string, userID int) error {
-	// verify if one for the user already exists
-	recoveries, err := r.recoveryQueries.ReadByUserID(r.ctx, int32(userID))
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+	// Links that still work are kept: the user may already have been sent one
+	now := time.Now()
+	_, err := r.recoveryQueries.DeleteExpired(r.ctx, now)
+	if err != nil {
+		ctx.Logger().Errorf("failed to delete expired recoveries: %v\n", err)
 	}
 
-	for _, recovery := range recoveries {
-		_, err = r.recoveryQueries.DeleteByID(r.ctx, recovery.ID)
-		if err != nil {
-			ctx.Logger().Errorf("failed to delete recoveries: %v\n", err)
-		}
-	}
-
-	expiredAt := time.Now().Add(TIME_TO_EXPIRE)
+	expiredAt := now.Add(TIME_TO_EXPIRE)
 	createParams := recovery.CreateParams{
 		ID:        id,
 		UserID:    int32(userID),
@@ -103,9 +108,31 @@ func (r *Router) RequestRecovery(ctx echo.Context) error {
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
 	}
 
-	// TODO: add logic to send recovery url to user
+	// TODO: add logic to send recovery url to user.
+	// For now, an admin copies it from GetActiveRecoveries and sends it
 
 	return ctx.NoContent(http.StatusNoContent)
+}
+
+func (r *Router) GetActiveRecoveries(ctx echo.Context) error {
+	rows, err := r.recoveryQueries.ReadActive(r.ctx, time.Now())
+	if err != nil {
+		ctx.Logger().Errorf("could not read recoveries: %v\n", err)
+		errJSON := NewErrorJson(ServerError)
+		return ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
+
+	recoveries := make([]RecoveryDTO, len(rows))
+	for i, row := range rows {
+		recoveries[i] = RecoveryDTO{
+			ID:        row.ID,
+			Username:  row.Username,
+			Email:     row.Email,
+			ExpiredAt: row.ExpiredAt,
+		}
+	}
+
+	return ctx.JSON(http.StatusOK, RecoveryArrayDTO{Recoveries: recoveries})
 }
 
 func (r *Router) ChangePassword(ctx echo.Context) error {
@@ -163,9 +190,10 @@ func (r *Router) ChangePassword(ctx echo.Context) error {
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
 	}
 
-	_, err = r.recoveryQueries.DeleteByID(r.ctx, recovery.ID)
+	// the user's other links must not be able to change the new password
+	_, err = r.recoveryQueries.DeleteByUserID(r.ctx, recovery.UserID)
 	if err != nil {
-		ctx.Logger().Errorf("failed to delete recovery item: %v\n", err)
+		ctx.Logger().Errorf("failed to delete recovery items: %v\n", err)
 	}
 
 	return ctx.NoContent(http.StatusNoContent)

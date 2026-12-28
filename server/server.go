@@ -170,6 +170,11 @@ func New(db *sql.DB) *echo.Echo {
 	server.GET("/me", router.GetMe)
 	server.POST("/refresh", router.HandleRefresh)
 
+	server.GET(
+		"/recovery",
+		router.GetActiveRecoveries,
+		router.VerifyPermissionsAll(services.PERMISSION_VIEW_ALL_RECOVERY),
+	)
 	server.POST("/recovery", router.RequestRecovery)
 	server.POST("/recovery/:id", router.ChangePassword)
 
