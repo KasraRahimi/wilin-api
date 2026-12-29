@@ -45,3 +45,12 @@ sql:
         package: "derivation"
         out: "database/derivation"
         omit_unused_structs: true
+  - engine: "mysql"
+    name: "refreshtoken"
+    queries: "sqlc/refreshtoken/queries.sql"
+    schema: "migrations"
+    gen:
+      go:
+        package: "refreshtoken"
+        out: "database/refreshtoken"
+        omit_unused_structs: true
