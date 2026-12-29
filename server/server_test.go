@@ -14,11 +14,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/labstack/echo/v4"
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
+	"wilin.info/api/database/refreshtoken"
 	"wilin.info/api/migrations"
 	"wilin.info/api/server"
 	"wilin.info/api/server/services"
@@ -109,8 +111,9 @@ func seedOldDatabase(t *testing.T, db *sql.DB) {
 
 type api struct {
 	*echo.Echo
-	t  *testing.T
-	db *sql.DB
+	t        *testing.T
+	db       *sql.DB
+	sessions map[int]int32 // the refresh token row of each user who has made a request
 }
 
 func newAPI(t *testing.T) api {
@@ -121,7 +124,24 @@ func newAPI(t *testing.T) api {
 	must(t, migrations.Run(db))
 	e := server.New(db)
 	e.Logger.SetOutput(io.Discard)
-	return api{e, t, db}
+	return api{e, t, db, map[int]int32{}}
+}
+
+// session returns the id of the user's refresh token, and makes one the first time.
+func (a api) session(user int) int32 {
+	a.t.Helper()
+	if id, ok := a.sessions[user]; ok {
+		return id
+	}
+	result, err := refreshtoken.New(a.db).Create(context.Background(), refreshtoken.CreateParams{
+		UserID:    int32(user),
+		ExpiredAt: time.Now().Add(31 * 24 * time.Hour),
+	})
+	must(a.t, err)
+	id, err := result.LastInsertId()
+	must(a.t, err)
+	a.sessions[user] = int32(id)
+	return int32(id)
 }
 
 func (a api) send(user int, method, path, body string) (int, string) {
@@ -129,9 +149,9 @@ func (a api) send(user int, method, path, body string) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	if user != guest {
-		token, err := services.GenerateToken("authToken", strconv.Itoa(user), 5)
+		token, err := services.GenerateToken(services.AuthToken, strconv.Itoa(user), a.session(user), 5)
 		must(a.t, err)
-		req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+		req.AddCookie(&http.Cookie{Name: services.AuthToken, Value: token})
 	}
 	rec := httptest.NewRecorder()
 	a.ServeHTTP(rec, req)
@@ -197,7 +217,7 @@ func TestMigrationsMoveProposalsOnce(t *testing.T) {
 			"SELECT COUNT(*) FROM kalan WHERE is_approved":     2,
 			"SELECT COUNT(*) FROM kalan WHERE NOT is_approved": 2,
 			"SELECT COUNT(*) FROM proposals":                   2,
-			"SELECT COUNT(*) FROM goose_db_version":            5, // goose's own 0, then 1 to 4
+			"SELECT COUNT(*) FROM goose_db_version":            6, // goose's own 0, then 1 to 5
 			`SELECT COUNT(*) FROM kalan k JOIN proposals p
 				ON p.entry = k.entry AND p.pos = k.pos AND p.gloss = k.gloss
 				AND p.notes = k.notes AND p.user_id = k.proposed_by`: 2,

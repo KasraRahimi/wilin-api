@@ -45,14 +45,8 @@ func NewUserDTO(id int, email string, username string, password string, role str
 	}
 }
 
-type TokensDTO struct {
-	AuthToken    string `json:"authToken,omitempty"`
-	RefreshToken string `json:"refreshToken,omitempty"`
-}
-
 type LoginReturnDTO struct {
 	User UserDTO `json:"user"`
-	TokensDTO
 }
 
 const (
@@ -118,24 +112,12 @@ func validateSignUpFields(ctx context.Context, userQueries *users.Queries, field
 
 func (r *Router) ExtractUserID(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(ctx echo.Context) error {
-		authHeader := ctx.Request().Header.Get(echo.HeaderAuthorization)
-		authParts := strings.Split(authHeader, " ")
-		if len(authParts) != 2 || strings.ToLower(authParts[0]) != "bearer" {
-			return next(ctx)
-		}
-
-		tokenString := authParts[1]
-		claims, err := services.ParseToken(tokenString)
+		session, err := r.readSession(ctx, services.AuthToken)
 		if err != nil {
 			return next(ctx)
 		}
 
-		userID, err := strconv.Atoi(claims.Subject)
-		if err != nil {
-			return next(ctx)
-		}
-
-		ctx.Set("userID", userID)
+		ctx.Set("userID", int(session.UserID))
 		return next(ctx)
 	}
 }
@@ -220,21 +202,31 @@ func (r *Router) HandleLogin(ctx echo.Context) error {
 		return ctx.JSON(http.StatusUnauthorized, errJSON)
 	}
 
+	r.deleteExpiredSessions(ctx)
+
+	refreshTokenID, err := r.createSession(user.ID)
+	if err != nil {
+		ctx.Logger().Errorf("could not create refresh token: %v\n", err)
+		errJSON := NewErrorJson(ServerError)
+		return ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
+
 	userID := strconv.Itoa(int(user.ID))
 
-	authToken, err := services.GenerateToken("authToken", userID, TIME_TO_AUTH_EXPIRE_MINUTES)
+	authToken, err := services.GenerateToken(services.AuthToken, userID, refreshTokenID, TIME_TO_AUTH_EXPIRE_MINUTES)
 	if err != nil {
 		errJSON := NewErrorJson(ServerError)
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
 	}
 
-	refreshToken, err := services.GenerateToken("refreshToken", userID, TIME_TO_REFRESH_EXPIRE_MINUTES)
+	refreshToken, err := services.GenerateToken(services.RefreshToken, userID, refreshTokenID, TIME_TO_REFRESH_EXPIRE_MINUTES)
 	if err != nil {
 		errJSON := NewErrorJson(ServerError)
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
 	}
 
-	tokensDTO := TokensDTO{AuthToken: authToken, RefreshToken: refreshToken}
+	setTokenCookie(ctx, services.AuthToken, authToken, TIME_TO_AUTH_EXPIRE_MINUTES)
+	setTokenCookie(ctx, services.RefreshToken, refreshToken, TIME_TO_REFRESH_EXPIRE_MINUTES)
 
 	userDTO := NewUserDTO(
 		int(user.ID),
@@ -244,9 +236,7 @@ func (r *Router) HandleLogin(ctx echo.Context) error {
 		user.Role,
 	)
 
-	loginReturnDTO := LoginReturnDTO{User: userDTO, TokensDTO: tokensDTO}
-
-	return ctx.JSON(http.StatusOK, loginReturnDTO)
+	return ctx.JSON(http.StatusOK, LoginReturnDTO{User: userDTO})
 }
 
 func (r *Router) GetMe(ctx echo.Context) error {
@@ -272,29 +262,45 @@ func (r *Router) GetMe(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, userDTO)
 }
 
+// HandleRefresh gives a new auth token to someone whose refresh token isn't revoked.
 func (r *Router) HandleRefresh(ctx echo.Context) error {
-	tokens := new(TokensDTO)
-	err := ctx.Bind(tokens)
-	if err != nil {
-		errJSON := NewErrorJson(InvalidForm)
-		return ctx.JSON(http.StatusBadRequest, errJSON)
-	}
-
-	claims, err := services.ParseToken(tokens.RefreshToken)
-	if err != nil {
+	session, err := r.readSession(ctx, services.RefreshToken)
+	if errors.Is(err, errNoSession) {
 		return ctx.NoContent(http.StatusUnauthorized)
 	}
+	if err != nil {
+		ctx.Logger().Errorf("could not read refresh token: %v\n", err)
+		errJSON := NewErrorJson(ServerError)
+		return ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
 
-	userID := claims.Subject
-
-	token, err := services.GenerateToken("authToken", userID, TIME_TO_AUTH_EXPIRE_MINUTES)
-
+	userID := strconv.Itoa(int(session.UserID))
+	authToken, err := services.GenerateToken(services.AuthToken, userID, session.ID, TIME_TO_AUTH_EXPIRE_MINUTES)
 	if err != nil {
 		errJSON := NewErrorJson(ServerError)
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
 	}
 
-	tokensDTO := TokensDTO{AuthToken: token}
+	setTokenCookie(ctx, services.AuthToken, authToken, TIME_TO_AUTH_EXPIRE_MINUTES)
 
-	return ctx.JSON(http.StatusOK, tokensDTO)
+	return ctx.NoContent(http.StatusNoContent)
+}
+
+// HandleLogout revokes the refresh token of the browser that asks, and removes its cookies.
+func (r *Router) HandleLogout(ctx echo.Context) error {
+	session, err := r.readSession(ctx, services.RefreshToken)
+	if err == nil {
+		_, err = r.refreshTokenQueries.DeleteByID(r.ctx, session.ID)
+	}
+
+	// Without a session, there's nothing to revoke but the cookies can still go
+	if err != nil && !errors.Is(err, errNoSession) {
+		ctx.Logger().Errorf("could not log out: %v\n", err)
+		errJSON := NewErrorJson(ServerError)
+		return ctx.JSON(http.StatusInternalServerError, errJSON)
+	}
+
+	deleteTokenCookies(ctx)
+
+	return ctx.NoContent(http.StatusNoContent)
 }

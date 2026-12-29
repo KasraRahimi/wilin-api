@@ -23,8 +23,14 @@ var (
 	ErrInvalidToken = errors.New("invalid token")
 )
 
+const (
+	AuthToken    = "authToken"
+	RefreshToken = "refreshToken"
+)
+
 type MyJWTClaims struct {
-	Type string `json:"type,omitempty"`
+	Type           string `json:"type,omitempty"`
+	RefreshTokenID int32  `json:"rid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -62,18 +68,17 @@ func FakeHashCompare() {
 	_ = IsPasswordAndHashSame("motdepasse", FAKE_PASSWORD)
 }
 
-func GenerateToken(tokenType string, userId string, expireMinutes int) (string, error) {
+func GenerateToken(tokenType string, userId string, refreshTokenID int32, expireMinutes int) (string, error) {
 	now := jwt.NewNumericDate(time.Now())
 	expiry := jwt.NewNumericDate(time.Now().Add(time.Minute * time.Duration(expireMinutes)))
 
 	claims := MyJWTClaims{
-		Type: tokenType,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "www.wilin.info",
-			Subject:   userId,
-			IssuedAt:  now,
-			ExpiresAt: expiry,
-		},
+		Type:           tokenType,
+		RefreshTokenID: refreshTokenID,
+		Issuer:         "www.wilin.info",
+		Subject:        userId,
+		IssuedAt:       now,
+		ExpiresAt:      expiry,
 	}
 
 	token := jwt.NewWithClaims(SIGNING_ALG, claims)
@@ -86,7 +91,7 @@ func GenerateToken(tokenType string, userId string, expireMinutes int) (string, 
 	return token.SignedString([]byte(secretKey))
 }
 
-func ParseToken(tokenString string) (*MyJWTClaims, error) {
+func ParseToken(tokenString string, wantType string) (*MyJWTClaims, error) {
 	secretKey := os.Getenv("SECRET_KEY")
 	if secretKey == "" {
 		return nil, ErrEmptySecret
@@ -107,7 +112,7 @@ func ParseToken(tokenString string) (*MyJWTClaims, error) {
 	}
 
 	claims, ok := token.Claims.(*MyJWTClaims)
-	if ok && token.Valid {
+	if ok && token.Valid && claims.Type == wantType {
 		return claims, nil
 	}
 

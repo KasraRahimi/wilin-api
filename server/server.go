@@ -9,6 +9,7 @@ import (
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
 	"wilin.info/api/database/recovery"
+	"wilin.info/api/database/refreshtoken"
 	"wilin.info/api/database/users"
 	"wilin.info/api/server/router"
 	"wilin.info/api/server/services"
@@ -49,6 +50,7 @@ func New(db *sql.DB) *echo.Echo {
 	proposalQueries := proposal.New(db)
 	recoveryQueries := recovery.New(db)
 	derivationQueries := derivation.New(db)
+	refreshTokenQueries := refreshtoken.New(db)
 	router := router.New(
 		context.Background(),
 		db,
@@ -57,6 +59,7 @@ func New(db *sql.DB) *echo.Echo {
 		proposalQueries,
 		recoveryQueries,
 		derivationQueries,
+		refreshTokenQueries,
 	)
 
 	// add preroute middleware
@@ -169,6 +172,18 @@ func New(db *sql.DB) *echo.Echo {
 	server.POST("/login", router.HandleLogin)
 	server.GET("/me", router.GetMe)
 	server.POST("/refresh", router.HandleRefresh)
+	server.DELETE("/refresh", router.HandleLogout)
+
+	server.GET(
+		"/refresh-tokens",
+		router.GetActiveRefreshTokens,
+		router.VerifyPermissionsAll(services.PERMISSION_MANAGE_REFRESH_TOKENS),
+	)
+	server.DELETE(
+		"/refresh-tokens/:id",
+		router.RevokeRefreshToken,
+		router.VerifyPermissionsAll(services.PERMISSION_MANAGE_REFRESH_TOKENS),
+	)
 
 	server.GET(
 		"/recovery",

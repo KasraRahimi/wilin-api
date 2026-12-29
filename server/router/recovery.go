@@ -179,21 +179,29 @@ func (r *Router) ChangePassword(ctx echo.Context) error {
 		ID:       recovery.UserID,
 		Password: passwordHash,
 	}
-	_, err = r.userQueries.UpdatePassword(r.ctx, updateParams)
+	err = r.inTransaction(func(tx *sql.Tx) error {
+		err := expectRow(r.userQueries.WithTx(tx).UpdatePassword(r.ctx, updateParams))
+		if err != nil {
+			return err
+		}
+
+		_, err = r.refreshTokenQueries.WithTx(tx).DeleteByUserID(r.ctx, recovery.UserID)
+		if err != nil {
+			return err
+		}
+
+		_, err = r.recoveryQueries.WithTx(tx).DeleteByUserID(r.ctx, recovery.UserID)
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			errJSON := NewErrorJson("invalid recovery id")
 			return ctx.JSON(http.StatusNotFound, errJSON)
 		}
 
+		ctx.Logger().Errorf("could not change password: %v\n", err)
 		errJSON := NewErrorJson(ServerError)
 		return ctx.JSON(http.StatusInternalServerError, errJSON)
-	}
-
-	// the user's other links must not be able to change the new password
-	_, err = r.recoveryQueries.DeleteByUserID(r.ctx, recovery.UserID)
-	if err != nil {
-		ctx.Logger().Errorf("failed to delete recovery items: %v\n", err)
 	}
 
 	return ctx.NoContent(http.StatusNoContent)
