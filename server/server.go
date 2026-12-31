@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"wilin.info/api/database/derivation"
+	"wilin.info/api/database/grammar"
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
 	"wilin.info/api/database/recovery"
@@ -51,6 +52,7 @@ func New(db *sql.DB) *echo.Echo {
 	recoveryQueries := recovery.New(db)
 	derivationQueries := derivation.New(db)
 	refreshTokenQueries := refreshtoken.New(db)
+	grammarQueries := grammar.New(db)
 	router := router.New(
 		context.Background(),
 		db,
@@ -60,6 +62,7 @@ func New(db *sql.DB) *echo.Echo {
 		recoveryQueries,
 		derivationQueries,
 		refreshTokenQueries,
+		grammarQueries,
 	)
 
 	// add preroute middleware
@@ -192,6 +195,27 @@ func New(db *sql.DB) *echo.Echo {
 	)
 	server.POST("/recovery", router.RequestRecovery)
 	server.POST("/recovery/:id", router.ChangePassword)
+
+	server.GET(
+		"/grammar",
+		router.GetGrammar,
+		router.VerifyPermissionsAll(services.PERMISSION_VIEW_GRAMMAR),
+	)
+	server.PUT(
+		"/grammar",
+		router.SaveGrammar,
+		router.VerifyPermissionsAll(services.PERMISSION_MODIFY_GRAMMAR),
+	)
+	server.GET(
+		"/grammar/versions",
+		router.GetGrammarVersions,
+		router.VerifyPermissionsAll(services.PERMISSION_MODIFY_GRAMMAR),
+	)
+	server.GET(
+		"/grammar/versions/:id",
+		router.GetGrammarVersionByID,
+		router.VerifyPermissionsAll(services.PERMISSION_MODIFY_GRAMMAR),
+	)
 
 	return server
 }

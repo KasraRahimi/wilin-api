@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"wilin.info/api/database/derivation"
+	"wilin.info/api/database/grammar"
 	"wilin.info/api/database/kalan"
 	"wilin.info/api/database/proposal"
 	"wilin.info/api/database/recovery"
@@ -58,6 +59,7 @@ type Router struct {
 	recoveryQueries     *recovery.Queries
 	derivationQueries   *derivation.Queries
 	refreshTokenQueries *refreshtoken.Queries
+	grammarQueries      *grammar.Queries
 }
 
 func New(
@@ -69,6 +71,7 @@ func New(
 	recoveryQueries *recovery.Queries,
 	derivationQueries *derivation.Queries,
 	refreshTokenQueries *refreshtoken.Queries,
+	grammarQueries *grammar.Queries,
 ) *Router {
 	return &Router{
 		ctx:                 ctx,
@@ -79,5 +82,6 @@ func New(
 		recoveryQueries:     recoveryQueries,
 		derivationQueries:   derivationQueries,
 		refreshTokenQueries: refreshTokenQueries,
+		grammarQueries:      grammarQueries,
 	}
 }

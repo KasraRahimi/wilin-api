@@ -54,3 +54,12 @@ sql:
         package: "refreshtoken"
         out: "database/refreshtoken"
         omit_unused_structs: true
+  - engine: "mysql"
+    name: "grammar"
+    queries: "sqlc/grammar/queries.sql"
+    schema: "migrations"
+    gen:
+      go:
+        package: "grammar"
+        out: "database/grammar"
+        omit_unused_structs: true

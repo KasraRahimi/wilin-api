@@ -217,7 +217,7 @@ func TestMigrationsMoveProposalsOnce(t *testing.T) {
 			"SELECT COUNT(*) FROM kalan WHERE is_approved":     2,
 			"SELECT COUNT(*) FROM kalan WHERE NOT is_approved": 2,
 			"SELECT COUNT(*) FROM proposals":                   2,
-			"SELECT COUNT(*) FROM goose_db_version":            6, // goose's own 0, then 1 to 5
+			"SELECT COUNT(*) FROM goose_db_version":            7, // goose's own 0, then 1 to 6
 			`SELECT COUNT(*) FROM kalan k JOIN proposals p
 				ON p.entry = k.entry AND p.pos = k.pos AND p.gloss = k.gloss
 				AND p.notes = k.notes AND p.user_id = k.proposed_by`: 2,
